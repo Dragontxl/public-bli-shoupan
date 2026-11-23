@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Playwright / 浏览器工作目录
+bilibili_work/
+bili_work/
+bili_work_test/
+bili_work_test2/
+playwright-report/
+test-results/
+
+# 本地凭据（切勿提交）
+cookies.json
+*_cookies.json
+.env
+.env.local
+
+# 系统
+.DS_Store
+Thumbs.db
