@@ -148,6 +148,7 @@ class BilibiliArticleUploader:
             self._switch_to_editor_frame()
             self._fill_title()
             self._fill_content()
+            self._handle_markdown_prompt()
             # 新版编辑器已移除「分类」「标签」，保留调用以兼容（内部为 no-op 提示）
             self._select_category()
             self._fill_tags()
@@ -400,6 +401,38 @@ class BilibiliArticleUploader:
                     continue
         print("  ⚠️ 正文填写完成（未严格校验通过，继续发布流程）")
 
+    # ---- 处理 Markdown 检测弹窗 ----
+    def _handle_markdown_prompt(self):
+        """处理「检测到 Markdown 语法」弹窗：点击「转换文本样式」转为正文。
+
+        正文含 Markdown 语法（如 `**`、`- ` 列表、表格分隔符）时 B站会弹出该提示，
+        未处理时发布按钮保持 disabled。在 iframe 内查找，找不到再到顶层页面兜底。
+        """
+        try:
+            popup = self.frame.locator("text=检测到 Markdown 语法")
+            if popup.count() == 0 or not popup.first.is_visible():
+                popup = self.page.locator("text=检测到 Markdown 语法")
+            if popup.count() > 0 and popup.first.is_visible():
+                print("  📑 检测到 Markdown 语法弹窗，处理中...")
+                convert_btn = self.frame.locator("button:has-text('转换文本样式')")
+                if convert_btn.count() == 0 or not convert_btn.first.is_visible():
+                    convert_btn = self.page.locator("button:has-text('转换文本样式')")
+                if convert_btn.count() > 0 and convert_btn.first.is_visible():
+                    convert_btn.first.click(timeout=5000)
+                    self.frame.wait_for_timeout(1200)
+                    self._take_screenshot("06_after_markdown_convert", full_page=True)
+                    print("  ✅ 已转换 Markdown 为正文")
+                    return
+                # 找不到转换按钮则尝试取消转换（避免弹窗阻塞发布）
+                cancel_btn = self.frame.locator("text=取消转换")
+                if cancel_btn.count() == 0 or not cancel_btn.first.is_visible():
+                    cancel_btn = self.page.locator("text=取消转换")
+                if cancel_btn.count() > 0 and cancel_btn.first.is_visible():
+                    cancel_btn.first.click(timeout=5000)
+                    print("  ⚠️ 已取消 Markdown 转换")
+        except Exception as e:  # noqa: BLE001
+            print(f"  ⚠️ 处理 Markdown 弹窗异常: {e}")
+
     # ---- 选择分类（新版已移除，保留兼容） ----
     def _select_category(self):
         """新版专栏编辑器已移除「分类」字段，此方法保留为 no-op 兼容。"""
@@ -491,6 +524,8 @@ class BilibiliArticleUploader:
                     print("  🖱️ 发布按钮已点击")
                     break
             except Exception as e:
+                # 按钮 disabled 常因「检测到 Markdown 语法」弹窗未处理，先处理再重试
+                self._handle_markdown_prompt()
                 if attempt < 4:
                     time.sleep(2)
                     continue
