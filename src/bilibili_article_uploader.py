@@ -288,25 +288,36 @@ class BilibiliArticleUploader:
 
     # ---- 进入编辑器 iframe ----
     def _switch_to_editor_frame(self):
-        """找到并进入 read-editor iframe，等待编辑器就绪"""
+        """找到并进入 read-editor iframe，等待编辑器就绪。
+
+        SPA 编辑器挂载偶发延迟：首次未找到则重载页面重试一次，并打印当前
+        frame 列表便于诊断。
+        """
         print("  🔍 查找 read-editor iframe...")
-        deadline = time.time() + 30
-        while time.time() < deadline:
+        for attempt in (1, 2):
+            if attempt == 2:
+                print("  🔄 重新加载投稿页后重试...")
+                self.page.reload(wait_until="domcontentloaded", timeout=config.BROWSER_TIMEOUT_MS)
+                time.sleep(3)
+            deadline = time.time() + 40
+            while time.time() < deadline:
+                for fr in self.page.frames:
+                    if "read-editor" in fr.url:
+                        self.frame = fr
+                        # 等待编辑器真正渲染
+                        try:
+                            self.frame.wait_for_selector(
+                                self.EDITOR_SEL, timeout=15000, state="attached"
+                            )
+                            self.frame.wait_for_timeout(1500)
+                            print(f"  ✅ 已进入编辑器 iframe（第{attempt}次）: {fr.url[:80]}")
+                            self._take_screenshot("03b_editor_frame", full_page=True)
+                            return
+                        except Exception:
+                            time.sleep(1)
+            print(f"  ⚠️ 第 {attempt} 次未找到 read-editor iframe，当前 frame 列表：")
             for fr in self.page.frames:
-                if "read-editor" in fr.url:
-                    self.frame = fr
-                    # 等待编辑器真正渲染
-                    try:
-                        self.frame.wait_for_selector(
-                            self.EDITOR_SEL, timeout=15000, state="attached"
-                        )
-                        self.frame.wait_for_timeout(1500)
-                        print(f"  ✅ 已进入编辑器 iframe: {fr.url[:80]}")
-                        self._take_screenshot("03b_editor_frame", full_page=True)
-                        return
-                    except Exception:
-                        time.sleep(1)
-            time.sleep(1)
+                print(f"    - {fr.url[:120]}")
         raise RuntimeError("未找到专栏编辑器 iframe（read-editor）")
 
     # ---- 填写标题 ----
