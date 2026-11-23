@@ -20,6 +20,10 @@ on:
         description: '使用有头浏览器（调试用，仅本地调试建议开启）'
         type: boolean
         default: false
+      force_run:
+        description: '强制发布（跳过交易日校验，用于非交易日手动验证）'
+        type: boolean
+        default: false
   schedule:
     # 北京时间周一至周五 17:00（UTC 09:00），在 analyz_shpan 生成并上传 R2（约 15:40）之后执行
     - cron: '0 9 * * 1-5'
@@ -43,6 +47,7 @@ env:
   # 等待当天产物上传 R2 的时长（秒，默认 5400=90 分钟）与轮询间隔（秒，默认 60）
   WAIT_TIMEOUT: ${{ secrets.WAIT_TIMEOUT || '5400' }}
   POLL_INTERVAL: ${{ secrets.POLL_INTERVAL || '60' }}
+  FORCE_RUN: ${{ github.event.inputs.force_run }}
 
 jobs:
   publish:

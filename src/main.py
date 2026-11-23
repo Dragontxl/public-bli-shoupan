@@ -66,6 +66,15 @@ def main():
     work_dir = Path(args.work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
 
+    # 交易日判断：非交易日（工作日节假日）源项目不生成产物，跳过避免空等后失败。
+    # 指定 --file-key（手动验证指定产物）或 FORCE_RUN 时跳过该判断。
+    force_run = os.environ.get("FORCE_RUN", "").strip().lower() in ("1", "true", "yes", "on")
+    if not args.file_key and not force_run:
+        import trading_day
+        if not trading_day.is_trading_day():
+            print("🗓️ 今天非交易日（东方财富财经早餐不存在），跳过发布。")
+            sys.exit(0)
+
     try:
         # 1. 下载当天产物（txt 或 docx）
         if args.publish == "events":
