@@ -371,7 +371,14 @@ class BilibiliArticleUploader:
                     el.focus();
                     const dt = new DataTransfer();
                     dt.setData('text/html', html);
-                    dt.setData('text/plain', html.replace(/<[^>]+>/g, ''));
+                    // text/plain 去掉编号/项目符号/加粗/标题等 Markdown 标记，
+                    // 避免 B站把已排版的富文本误判为 Markdown 弹窗（该弹窗会阻塞发布）。
+                    const plain = html.replace(/<[^>]+>/g, '\\n')
+                        .replace(/^\\s*\\d+\\.\\s+/gm, '')
+                        .replace(/^\\s*[-•*]\\s+/gm, '')
+                        .replace(/\\*\\*([^*]+)\\*\\*/g, '$1')
+                        .replace(/^#{1,6}\\s*/gm, '');
+                    dt.setData('text/plain', plain);
                     el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
                     return 'DISPATCHED';
                 }""", self.content_html)
@@ -401,37 +408,151 @@ class BilibiliArticleUploader:
                     continue
         print("  ⚠️ 正文填写完成（未严格校验通过，继续发布流程）")
 
-    # ---- 处理 Markdown 检测弹窗 ----
-    def _handle_markdown_prompt(self):
-        """处理「检测到 Markdown 语法」弹窗：点击「转换文本样式」转为正文。
+    # ---- 工具：触发 click，绕过被其他元素遮挡的 pointer-events 拦截 ----
+    def _js_click_in_scope(self, selector, timeout=5000):
+        """在 iframe 内查找选择器并点击；找不到再到顶层页面。返回是否成功点击。
 
-        正文含 Markdown 语法（如 `**`、`- ` 列表、表格分隔符）时 B站会弹出该提示，
-        未处理时发布按钮保持 disabled。在 iframe 内查找，找不到再到顶层页面兜底。
+        B站编辑器的标题 <textarea class="title-input__inner"> 会拦截某些按钮的
+        pointer-events（点击被它遮挡），Playwright 物理点击会因此失败。这里先尝试
+        正常点击（受信事件，能触发 Vue @click），若被遮挡则回退为 element.click()
+        派发 click 事件绕过命中检测。返回是否点击成功。
         """
+        for scope in (self.frame, self.page):
+            if scope is None:
+                continue
+            try:
+                loc = scope.locator(selector)
+                if loc.count() > 0 and loc.first.is_visible():
+                    try:
+                        loc.first.click(timeout=timeout)
+                    except Exception:  # noqa: BLE001
+                        # 被遮挡/拦截时用 JS 直接触发
+                        loc.first.evaluate("el => el.click()")
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    # ---- 工具：检查编辑器正文是否非空 ----
+    def _editor_has_content(self):
+        try:
+            t = self.frame.evaluate("""() => {
+                const el = document.querySelector('div.tiptap.ProseMirror[contenteditable="true"]');
+                return el ? (el.innerText || '').trim() : '';
+            }""")
+            return bool(t)
+        except Exception:  # noqa: BLE001
+            return False
+
+    # ---- 工具：正文被清空后以纯文本重新粘贴兜底 ----
+    def _fill_content_as_plain(self):
+        """正文为空时的兜底：以纯文本重新粘贴（去掉 Markdown 标记避免再次误判）。"""
+        plain_text = re.sub(r"<[^>]+>", "\n", self.content_html)
+        plain_text = re.sub(r"\n{3,}", "\n\n", plain_text).strip()
+        # 去掉行首编号/项目符号、加粗、标题标记，避免 B站再次误判为 Markdown
+        plain_text = re.sub(r"^\s*\d+\.\s*", "", plain_text, flags=re.M)
+        plain_text = re.sub(r"^\s*[-•*]\s*", "", plain_text, flags=re.M)
+        plain_text = re.sub(r"\*\*([^*]+)\*\*", r"\1", plain_text)
+        plain_text = re.sub(r"^#{1,6}\s*", "", plain_text, flags=re.M)
+        try:
+            self.frame.evaluate("""(text) => {
+                const el = document.querySelector('div.tiptap.ProseMirror[contenteditable="true"]');
+                if (!el) return;
+                el.innerHTML = '';
+                el.focus();
+                const dt = new DataTransfer();
+                dt.setData('text/plain', text);
+                el.dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
+            }""", plain_text)
+            self.frame.wait_for_timeout(1200)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ⚠️ 纯文本兜底粘贴异常: {e}")
+        ok = self._editor_has_content()
+        print(f"  {'✅' if ok else '⚠️'} 纯文本兜底粘贴完成，正文非空={ok}")
+
+    # ---- 处理 Markdown 检测弹窗 ----
+    def _markdown_popup_visible(self):
+        """检测「检测到 Markdown 语法」弹窗是否可见。"""
         try:
             popup = self.frame.locator("text=检测到 Markdown 语法")
             if popup.count() == 0 or not popup.first.is_visible():
                 popup = self.page.locator("text=检测到 Markdown 语法")
-            if popup.count() > 0 and popup.first.is_visible():
-                print("  📑 检测到 Markdown 语法弹窗，处理中...")
-                convert_btn = self.frame.locator("button:has-text('转换文本样式')")
-                if convert_btn.count() == 0 or not convert_btn.first.is_visible():
-                    convert_btn = self.page.locator("button:has-text('转换文本样式')")
-                if convert_btn.count() > 0 and convert_btn.first.is_visible():
-                    convert_btn.first.click(timeout=5000)
-                    self.frame.wait_for_timeout(1200)
+            return popup.count() > 0 and popup.first.is_visible()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _handle_markdown_prompt(self):
+        """处理「检测到 Markdown 语法」弹窗。
+
+        正文为已排版好的富文本（章节标题/编号已转成 <h3>/<p>），并非真正的 Markdown；
+        B站会误判并弹窗，未处理时发布按钮保持 disabled。实测点击「转换文本样式」会把
+        富文本当作 Markdown 重新解析导致正文被清空，故优先以「取消转换」/关闭 保留正文；
+        实在无法关闭再走「转换文本样式」，正文仍为空则以纯文本重新粘贴兜底。
+        所有按钮用 JS click 触发，绕过被标题 textarea 遮挡的 pointer-events 拦截。
+        """
+        try:
+            if not self._markdown_popup_visible():
+                return
+            print("  📑 检测到 Markdown 语法弹窗，处理中...")
+            # 优先「取消转换」：保留已排版的富文本正文
+            if self._js_click_in_scope("text=取消转换"):
+                print("  ⚠️ 已点击「取消转换」")
+                self.frame.wait_for_timeout(1200)
+                if self._editor_has_content() and not self._markdown_popup_visible():
                     self._take_screenshot("06_after_markdown_convert", full_page=True)
-                    print("  ✅ 已转换 Markdown 为正文")
                     return
-                # 找不到转换按钮则尝试取消转换（避免弹窗阻塞发布）
-                cancel_btn = self.frame.locator("text=取消转换")
-                if cancel_btn.count() == 0 or not cancel_btn.first.is_visible():
-                    cancel_btn = self.page.locator("text=取消转换")
-                if cancel_btn.count() > 0 and cancel_btn.first.is_visible():
-                    cancel_btn.first.click(timeout=5000)
-                    print("  ⚠️ 已取消 Markdown 转换")
+            # 其次尝试关闭弹窗的 X 图标
+            if self._close_markdown_popup_x():
+                print("  ⚠️ 已点击弹窗关闭(X)")
+                self.frame.wait_for_timeout(800)
+                if self._editor_has_content() and not self._markdown_popup_visible():
+                    self._take_screenshot("06_after_markdown_convert", full_page=True)
+                    return
+            # 兜底「转换文本样式」
+            if self._js_click_in_scope("button:has-text('转换文本样式')"):
+                print("  ⚠️ 已点击「转换文本样式」")
+                self.frame.wait_for_timeout(1200)
+                if self._editor_has_content() and not self._markdown_popup_visible():
+                    self._take_screenshot("06_after_markdown_convert", full_page=True)
+                    return
+            # 正文仍为空：以纯文本重新粘贴兜底，确保非空
+            if not self._editor_has_content():
+                print("  ⚠️ 正文为空，重新以纯文本粘贴兜底...")
+                self._fill_content_as_plain()
         except Exception as e:  # noqa: BLE001
             print(f"  ⚠️ 处理 Markdown 弹窗异常: {e}")
+
+    def _close_markdown_popup_x(self):
+        """点击 Markdown 弹窗右上角的关闭(X)图标（按 close 类名定位）。返回是否成功。"""
+        for scope in (self.frame, self.page):
+            if scope is None:
+                continue
+            try:
+                result = scope.evaluate("""() => {
+                    const nodes = document.querySelectorAll('*');
+                    let popup = null;
+                    for (const n of nodes) {
+                        if (n.children.length === 0) continue;
+                        const t = (n.textContent || '');
+                        if (t.includes('检测到 Markdown 语法') && t.length < 400) { popup = n; break; }
+                    }
+                    if (!popup) return 'NOT_FOUND';
+                    const closers = popup.querySelectorAll('button, [class*="close"], [class*="Close"], i, span');
+                    for (const c of closers) {
+                        const cls = (c.className || '').toString();
+                        const t = (c.textContent || '').trim();
+                        if (/close/i.test(cls) || t === '×' || t === '✕') {
+                            c.click();
+                            return 'CLOSED';
+                        }
+                    }
+                    return 'NO_CLOSER';
+                }""")
+                if result == "CLOSED":
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
 
     # ---- 选择分类（新版已移除，保留兼容） ----
     def _select_category(self):
@@ -506,30 +627,49 @@ class BilibiliArticleUploader:
         print("  📤 提交发布...")
         self._take_screenshot("09_before_submit", full_page=True)
 
-        # 确保设置面板不遮挡：尝试点击「回到顶部」收起面板
-        try:
-            back_btn = self.frame.locator("button:has-text('回到顶部')")
-            if back_btn.count() > 0 and back_btn.first.is_visible():
-                back_btn.first.click()
-                self.frame.wait_for_timeout(800)
-        except Exception:
-            pass
+        # 确保设置面板不遮挡：尝试点击「回到顶部」收起面板（JS 触发）
+        if self._js_click_in_scope("button:has-text('回到顶部')"):
+            self.frame.wait_for_timeout(800)
 
-        # 找发布按钮（蓝色）
+        # 处理可能残留的 Markdown 弹窗，确保正文非空、发布按钮可用
+        self._handle_markdown_prompt()
+
+        # 找发布按钮（蓝色），等待其可用（非 disabled）后用 JS 点击
         publish_btn = self.frame.locator("button.vui_button--blue:has-text('发布')")
-        for attempt in range(5):
+        clicked = False
+        for attempt in range(6):
             try:
-                if publish_btn.count() > 0 and publish_btn.first.is_visible():
+                if publish_btn.count() == 0 or not publish_btn.first.is_visible():
+                    print(f"  ⚠️ 发布按钮不可见（第{attempt+1}次），处理 Markdown 弹窗后重试...")
+                    self._handle_markdown_prompt()
+                    time.sleep(2)
+                    continue
+                disabled = publish_btn.first.evaluate(
+                    "el => el.disabled || el.classList.contains('vui_button--disabled')"
+                )
+                if disabled:
+                    print(f"  ⚠️ 发布按钮仍 disabled（第{attempt+1}次），处理 Markdown 弹窗后重试...")
+                    self._handle_markdown_prompt()
+                    time.sleep(2)
+                    continue
+                # 正常受信点击，失败（被遮挡）则回退 JS 触发
+                try:
                     publish_btn.first.click(timeout=10000)
                     print("  🖱️ 发布按钮已点击")
-                    break
+                except Exception:  # noqa: BLE001
+                    publish_btn.first.evaluate("el => el.click()")
+                    print("  🖱️ 发布按钮已点击（JS 回退）")
+                clicked = True
+                break
             except Exception as e:
-                # 按钮 disabled 常因「检测到 Markdown 语法」弹窗未处理，先处理再重试
+                print(f"  ⚠️ 发布点击异常: {e}")
                 self._handle_markdown_prompt()
-                if attempt < 4:
+                if attempt < 5:
                     time.sleep(2)
                     continue
                 raise
+        if not clicked:
+            raise RuntimeError("发布按钮不可用（仍为 disabled 或不可见），无法发布")
 
         # 等确认弹窗
         time.sleep(5)
