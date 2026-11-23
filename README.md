@@ -76,7 +76,7 @@ python scripts/bili_login.py --upload-r2   # 登录后上传到 R2（需先配�
 
 ### 4. 运行
 
-- **定时**：已配置北京时间周一至周五 17:00 自动运行（在 `analyz_shpan` 生成上传 R2 之后），依次发布收评分析与事件两篇。
+- **触发**：已取消 GitHub `schedule` 定时，改为由外部服务（cron-job.org 等）在源项目上传 R2 后精确调用 `workflow_dispatch` 触发（依次发布收评分析与事件两篇）；也可在 Actions 页面手动 Run workflow。
 - **等待产物**：若触发时 R2 上还没有当天对应产物（`shpan/YYYYMMDD_analyz_shpan.txt` 或 `events/YYYYMMDD_events.docx`），则每 60 秒检测一次，最长等待 90 分钟；仍检测不到则终止运行（可经 `WAIT_TIMEOUT`/`POLL_INTERVAL` 调整）。
 - **手动**：Actions 页面 → "收评分析发布到B站专栏" → Run workflow，可指定：
   - `publish_which`：`both`（默认，收评+事件）/ `txt`（仅收评）/ `events`（仅事件）

@@ -24,9 +24,6 @@ on:
         description: '强制发布（跳过交易日校验，用于非交易日手动验证）'
         type: boolean
         default: false
-  schedule:
-    # 北京时间周一至周五 17:00（UTC 09:00），在 analyz_shpan 生成并上传 R2（约 15:40）之后执行
-    - cron: '0 9 * * 1-5'
 
 permissions:
   contents: read
