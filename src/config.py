@@ -42,6 +42,11 @@ BILI_NAV_API = "https://api.bilibili.com/x/web-interface/nav"
 ARTICLE_CATEGORY_ID = _env("ARTICLE_CATEGORY_ID", "23")
 # 默认标签，多个用逗号分隔；留空则由脚本从标题生成
 ARTICLE_TAGS = _env("ARTICLE_TAGS", "收评,A股,财经")
+# 文章标题模板：{y}/{m}/{d} 分别为当前北京时间的年/月/日
+# 例如当天为 2026 年 11 月 25 日时，标题为「11月25日 收盘复盘」
+ARTICLE_TITLE_TMPL = _env("ARTICLE_TITLE_TMPL", "{m}月{d}日 收盘复盘")
+# 事件（个股异动）文章的标题模板，例如「11月25日 个股异动」
+EVENTS_TITLE_TMPL = _env("EVENTS_TITLE_TMPL", "{m}月{d}日 个股异动")
 # 是否声明含 AI 生成内容
 ARTICLE_AI_DECLARATION = _env("ARTICLE_AI_DECLARATION", "true").lower() in ("1", "true", "yes")
 

@@ -16,7 +16,7 @@
 
 流程：
 1. 从 R2 下载最新盘前纪要 txt 与 B 站 Cookie
-2. 解析 txt：首行为标题，正文转富文本 HTML
+2. 解析 txt：标题按模板生成（如「11月25日收盘复盘」），全文转富文本 HTML
 3. 启动无头浏览器，注入 Cookie，打开专栏投稿页
 4. 切换进 read-editor iframe
 5. 填写标题、正文（TipTap 粘贴 HTML）、AI 创作声明
@@ -36,17 +36,33 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import config
 
 
+# ── 标题生成 ────────────────────────────────────────────────────────────
+
+def build_article_title(tmpl: str = None, now: datetime = None) -> str:
+    """按模板生成文章标题，例如「11月25日 收盘复盘」。
+
+    模板中的 {y}/{m}/{d} 分别替换为当前北京时间的年/月/日；
+    月日不带前导零，故 11 月 25 日 → 「11月25日 收盘复盘」。
+    """
+    tmpl = tmpl or config.ARTICLE_TITLE_TMPL
+    now = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    return tmpl.format(y=now.year, m=now.month, d=now.day)
+
+
 # ── txt → 富文本 HTML ──────────────────────────────────────────────────
 
-def parse_panq_file(txt_path: str) -> tuple[str, str]:
-    """解析盘前纪要 txt，返回 (标题, 正文HTML)。
+def parse_panq_file(txt_path: str, title: str) -> tuple[str, str]:
+    """解析收评分析 txt，返回 (标题, 正文HTML)。
 
-    标题取首行；正文按行转 HTML：
+    标题由调用方按模板生成（如「11月25日 收盘复盘」），不取自 txt 内容；
+    txt 全文（含首行）均作为正文转 HTML：
     - 章节标题（如「一、大势与宏观」）→ <h3>
     - 列表项（- 开头）→ <p>• ...</p>
     - 普通段落 → <p>
@@ -60,14 +76,12 @@ def parse_panq_file(txt_path: str) -> tuple[str, str]:
     while lines and not lines[0].strip():
         lines.pop(0)
 
-    title = lines[0].strip() if lines else "盘前纪要"
     # 标题过长截断（B 站标题建议 30 字以内，最多 40 字）
     if len(title) > 40:
         title = title[:40]
 
-    body_lines = lines[1:]
     html_parts = []
-    for raw in body_lines:
+    for raw in lines:
         line = raw.rstrip()
         stripped = line.strip()
         if not stripped:
@@ -988,6 +1002,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="B站专栏文章无头投稿脚本")
     parser.add_argument("--work-dir", default="./bili_work", help="工作目录")
     parser.add_argument("--panq-file", required=True, help="盘前纪要 txt 文件路径")
+    parser.add_argument(
+        "--title", default="",
+        help="文章标题（留空则按模板生成，如「11月25日 收盘复盘」）",
+    )
     parser.add_argument("--cookies-path", required=True, help="B 站 Cookie JSON 文件路径")
     parser.add_argument("--category-id", default=config.ARTICLE_CATEGORY_ID, help="文章分类 ID（新版已弃用）")
     parser.add_argument("--tags", default=config.ARTICLE_TAGS, help="标签，逗号分隔（新版已弃用）")
@@ -999,9 +1017,10 @@ def main(argv=None):
     work_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        # 1. 解析盘前纪要 txt
-        print("📂 解析盘前纪要文件...")
-        title, content_html = parse_panq_file(args.panq_file)
+        # 1. 解析收评 txt（标题按模板生成，如「11月25日 收盘复盘」）
+        print("📂 解析收评分析文件...")
+        title = args.title.strip() or build_article_title()
+        _, content_html = parse_panq_file(args.panq_file, title)
         print(f"  📝 标题: {title}")
         print(f"  📄 正文: {len(content_html)} 字符")
 

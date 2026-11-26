@@ -54,6 +54,7 @@ def main():
         help="发布内容：txt=收评分析（默认），events=事件 docx",
     )
     parser.add_argument("--file-key", default="", help="指定 R2 上的 key（留空则取当天）")
+    parser.add_argument("--title", default="", help="文章标题（留空则按模板生成，如「11月25日 收盘复盘」）")
     parser.add_argument("--work-dir", default=str(Path(config.WORKSPACE_ROOT) / "bili_work"), help="工作目录")
     parser.add_argument("--headed", action="store_true", help="使用有头浏览器（调试用）")
     args = parser.parse_args()
@@ -105,12 +106,19 @@ def main():
         # 3. 调用专栏投稿器
         print("\n🚀 开始发布到 B 站专栏...")
         # 动态导入，避免在未安装 playwright 时启动即报错
+        import bilibili_article_uploader as uploader_mod
         from bilibili_article_uploader import main as upload_main
+
+        # 标题：收评分析 →「11月25日 收盘复盘」；事件 →「11月25日 个股异动」
+        tmpl = config.EVENTS_TITLE_TMPL if args.publish == "events" else config.ARTICLE_TITLE_TMPL
+        title = args.title.strip() or uploader_mod.build_article_title(tmpl)
+        print(f"  📝 文章标题: {title}")
 
         upload_argv = [
             "--work-dir", str(work_dir),
             "--panq-file", str(article_path),
             "--cookies-path", str(cookies_path),
+            "--title", title,
         ]
         if args.headed:
             upload_argv.append("--headed")
